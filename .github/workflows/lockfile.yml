@@ -1,0 +1,58 @@
+name: lockfile
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: dconnect-lockfile-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  lockfile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout selected branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Generate package-lock.json from package.json
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f package.json || { echo "::error::package.json not found in repository root"; exit 1; }
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          test -s package-lock.json || { echo "::error::package-lock.json was not created"; exit 1; }
+          echo "Generated package-lock.json ($(wc -c < package-lock.json) bytes)."
+
+      - name: Verify package-lock.json with npm ci dry run
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --dry-run --no-audit --no-fund
+
+      - name: Commit package-lock.json if changed
+        shell: bash
+        env:
+          BRANCH_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- package-lock.json
+          if git diff --cached --quiet; then
+            echo "package-lock.json is already up to date; no commit needed."
+            exit 0
+          fi
+          git commit -m "Add or refresh package-lock.json"
+          git push origin "HEAD:${BRANCH_NAME}"

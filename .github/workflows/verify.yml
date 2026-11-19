@@ -1,0 +1,105 @@
+# One run reports EVERY check (it does not stop at the first failure) and uses a disposable PostgreSQL that exists only for this run.
+# No secrets are needed. Open the run, then "Summary" at the top for the pass/fail table; download "logs" for full output.
+name: Verify Build & Prisma
+
+on:
+  workflow_dispatch:
+  push:                  # every branch (including your working branch), not only main
+    branches: [ '**' ]
+  pull_request:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash          # bash with pipefail, so `| tee` does not hide failures
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: dconnect_ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:ci-only-password@localhost:5432/dconnect_ci
+      SEED_ADMIN_EMAIL: ci-admin@test.local
+      SEED_ADMIN_PASSWORD: ci-only-admin-password-123
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Prepare
+        run: |
+          mkdir -p logs
+          echo "SESSION_SECRET=$(openssl rand -base64 48)" >> "$GITHUB_ENV"
+          node -v; npm -v
+          if [ -f package-lock.json ]; then echo "lockfile: present"; else echo "lockfile: MISSING (npm install will create one)"; fi
+
+      - { id: install,  name: "1 Install dependencies", continue-on-error: true, run: 'if [ -f package-lock.json ]; then npm ci; else npm install; fi 2>&1 | tee logs/1-install.log' }
+      - { id: validate, name: "2 Prisma validate",      continue-on-error: true, run: 'npx prisma validate 2>&1 | tee logs/2-prisma-validate.log' }
+      - { id: generate, name: "3 Prisma generate",      continue-on-error: true, run: 'npx prisma generate 2>&1 | tee logs/3-prisma-generate.log' }
+      - { id: typecheck, name: "4 Type check",          continue-on-error: true, run: 'npx tsc --noEmit 2>&1 | tee logs/4-typecheck.log' }
+      - { id: lint,     name: "5 Lint",                 continue-on-error: true, run: 'npm run lint 2>&1 | tee logs/5-lint.log' }
+      - { id: unit,     name: "6 Unit tests",           continue-on-error: true, run: 'npm run test:unit 2>&1 | tee logs/6-unit.log' }
+      - { id: dbpush,   name: "7 Create tables in the disposable database", continue-on-error: true, run: 'npx prisma db push --skip-generate 2>&1 | tee logs/7-db-push.log' }
+      - { id: seed,     name: "8 Seed admin",           continue-on-error: true, run: 'npm run db:seed 2>&1 | tee logs/8-seed.log' }
+      - { id: build,    name: "9 Production build",     continue-on-error: true, run: 'npm run build 2>&1 | tee logs/9-build.log' }
+      - id: integration
+        name: "10 Integration tests (real PostgreSQL, running app)"
+        continue-on-error: true
+        run: |
+          npm run start > logs/app.log 2>&1 &
+          for i in $(seq 1 45); do curl -sf http://localhost:3000/login >/dev/null && break; sleep 2; done
+          INTEGRATION_BASE_URL=http://localhost:3000 npm run test:integration 2>&1 | tee logs/10-integration.log
+          code=${PIPESTATUS[0]}
+          if grep -qE "^# skipped [1-9]" logs/10-integration.log; then echo "WARNING: some integration tests were SKIPPED (not counted as passed)"; fi
+          exit $code
+      - id: baseline
+        name: "11 Baseline migration SQL (artifact; touches no database)"
+        continue-on-error: true
+        run: 'npx prisma migrate diff --from-empty --to-schema-datamodel prisma/schema.prisma --script > logs/baseline-migration.sql'
+
+      - name: Summary (always)
+        if: always()
+        env:
+          R_install: ${{ steps.install.outcome }}
+          R_validate: ${{ steps.validate.outcome }}
+          R_generate: ${{ steps.generate.outcome }}
+          R_typecheck: ${{ steps.typecheck.outcome }}
+          R_lint: ${{ steps.lint.outcome }}
+          R_unit: ${{ steps.unit.outcome }}
+          R_dbpush: ${{ steps.dbpush.outcome }}
+          R_seed: ${{ steps.seed.outcome }}
+          R_build: ${{ steps.build.outcome }}
+          R_integration: ${{ steps.integration.outcome }}
+          R_baseline: ${{ steps.baseline.outcome }}
+        run: |
+          {
+            echo "### D-CONNECT verification"
+            echo "| Check | Result |"; echo "|---|---|"
+            for k in install validate generate typecheck lint unit dbpush seed build integration baseline; do
+              v=R_$k; echo "| $k | ${!v} |"
+            done
+            echo; echo "Integration tests run against a disposable PostgreSQL service. Skipped tests are NOT passes."
+          } >> "$GITHUB_STEP_SUMMARY"
+          fail=0; for k in install validate generate typecheck lint unit dbpush seed build integration; do v=R_$k; [ "${!v}" = "success" ] || fail=1; done
+          exit $fail
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logs
+          path: logs/
+          if-no-files-found: ignore

@@ -1,0 +1,10 @@
+@tailwind base;@tailwind components;@tailwind utilities;
+:root{--bg:#F5F9FF;--surface:#FFFFFF;--card:#FFFFFF;--text:#10213A;--muted:#4A6080;--primary:#1677FF;--accent:#60B8FF;--border:#D8E7FA;
+--ok:#12805C;--warn:#B26A00;--danger:#C62828;--offline:#6B7A90;--sos:#D50000}
+[data-theme="dark"]{--bg:#071A33;--surface:#0B2344;--card:#102F57;--text:#FFFFFF;--muted:#B8CCE5;--border:#1B3E6B;
+--ok:#4CD6A0;--warn:#FFC24D;--danger:#FF8A80;--offline:#8FA3BF;--sos:#FF5252}
+body{background:var(--bg);color:var(--text)}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.wing{transform-origin:50% 50%;animation:flap .5s ease-in-out 3}
+@keyframes flap{50%{transform:scaleX(.55)}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
