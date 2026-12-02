@@ -1,0 +1,99 @@
+name: Verify (disposable PostgreSQL)
+on:
+  workflow_dispatch:
+  push: { branches: [main, master, "ci-test/**"] }
+  pull_request:
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: dconnect_ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd="pg_isready -U postgres -d dconnect_ci"
+          --health-interval=5s --health-timeout=5s --health-retries=10
+    env:
+      DATABASE_URL: postgresql://postgres:ci-only-password@localhost:5432/dconnect_ci
+      DCONNECT_TEST_DATABASE_URL: postgresql://postgres:ci-only-password@localhost:5432/dconnect_ci
+      SEED_ADMIN_EMAIL: ci-admin@test.local
+      SEED_ADMIN_PASSWORD: ci-only-admin-password-123
+      CRON_SECRET: ci-only-cron-secret-value
+      OTP_HMAC_SECRET: ci-only-otp-hmac-secret-32chars-minimum
+      OTP_ENCRYPTION_SECRET: ci-only-otp-enc-secret-32chars-minimum
+      DCONNECT_MOCK_DISTANCE_KM: "8.5"
+      DCONNECT_TEST_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "22", cache: "npm" }
+      - run: mkdir -p logs
+      - { id: install,   name: "1 Install dependencies",            continue-on-error: false, run: 'npm ci 2>&1 | tee logs/1-install.log' }
+      - { id: validate,  name: "2 Prisma validate",                 continue-on-error: false, run: 'npx prisma validate 2>&1 | tee logs/2-validate.log' }
+      - { id: generate,  name: "3 Prisma generate",                 continue-on-error: false, run: 'npx prisma generate 2>&1 | tee logs/3-generate.log' }
+      - { id: typecheck, name: "4 Type check",                      continue-on-error: false, run: 'npx tsc --noEmit 2>&1 | tee logs/4-typecheck.log' }
+      - { id: lint,      name: "5 Lint",                            continue-on-error: false, run: 'npm run lint 2>&1 | tee logs/5-lint.log' }
+      - { id: unit,      name: "6 Unit tests",                      continue-on-error: false, run: 'npm run test:unit 2>&1 | tee logs/6-unit.log' }
+      - { id: server_t,  name: "6b Server tests",                   continue-on-error: false, run: 'npm run test:server 2>&1 | tee logs/6b-server.log' }
+      - name: "6c Verify disposable CI DB identity"
+        continue-on-error: false
+        run: |
+          set -euo pipefail
+          [ -n "${DATABASE_URL:-}" ] && [ -n "${DCONNECT_TEST_DATABASE_URL:-}" ]
+          [ "$DATABASE_URL" = "$DCONNECT_TEST_DATABASE_URL" ]
+          echo "$DCONNECT_TEST_DATABASE_URL" | grep -qE '@(localhost|127\.0\.0\.1|postgres):5432/(dconnect_ci|.*(test|ci).*)'
+      - { id: migrate,   name: "7 Deploy migrations (PostgreSQL 16)", continue-on-error: false, run: 'npx prisma migrate deploy 2>&1 | tee logs/7-migrate-deploy.log' }
+      - name: "7b Verify migration status & partial unique index"
+        continue-on-error: false
+        run: |
+          set -euo pipefail
+          npx prisma migrate status 2>&1 | tee logs/7b-migrate-status.log
+          node --input-type=module -e '
+            import { PrismaClient } from "@prisma/client";
+            const p = new PrismaClient();
+            const rows = await p.$queryRaw`SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = '\''public'\'' AND tablename = '\''Booking'\'' AND indexname = '\''Booking_one_active_assignment_per_captain_key'\''`;
+            await p.$disconnect();
+            if (!Array.isArray(rows) || rows.length !== 1) throw new Error("Missing partial unique index");
+            const def = String(rows[0].indexdef ?? "");
+            if (!def.includes("UNIQUE") || !def.includes("\"captainId\" IS NOT NULL") || !def.includes("status = '\''ACCEPTED'\''")) {
+              throw new Error("Unexpected partial unique index definition: " + def);
+            }
+          ' 2>&1 | tee -a logs/7b-migrate-status.log
+      - { id: seed,      name: "8 Seed CI admin",                   continue-on-error: false, run: 'npm run db:seed 2>&1 | tee logs/8-seed.log' }
+      - { id: dbtest,    name: "8b DB concurrency tests (single run)", continue-on-error: false, run: 'npm run test:db 2>&1 | tee logs/8b-db-concurrency.log' }
+      - { id: build,     name: "9 Production build",                continue-on-error: false, run: 'npm run build 2>&1 | tee logs/9-build.log' }
+      - id: integration
+        name: "10 API integration tests (mock distance + real PostgreSQL)"
+        continue-on-error: false
+        run: |
+          set -euo pipefail
+          SERVER_PID=""
+          cleanup_server() {
+            local exit_code=$?
+            if [ -n "$SERVER_PID" ] && kill -0 "$SERVER_PID" 2>/dev/null; then
+              kill -TERM "$SERVER_PID" 2>/dev/null || true
+              for _ in $(seq 1 15); do
+                kill -0 "$SERVER_PID" 2>/dev/null || break
+                sleep 0.5
+              done
+              kill -KILL "$SERVER_PID" 2>/dev/null || true
+              wait "$SERVER_PID" 2>/dev/null || true
+            fi
+            exit "$exit_code"
+          }
+          trap cleanup_server EXIT
+          npm run start > logs/app.log 2>&1 &
+          SERVER_PID=$!
+          for i in $(seq 1 45); do curl -sf http://localhost:3000/login >/dev/null && break; sleep 2; done
+          INTEGRATION_BASE_URL=http://localhost:3000 npx tsx --test tests/integration/api.int.test.ts 2>&1 | tee logs/10-integration.log
+          code=${PIPESTATUS[0]}
+          if grep -qE "^# skipped [1-9]" logs/10-integration.log; then echo "ERROR: integration tests were unexpectedly SKIPPED"; exit 1; fi
+          exit $code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: verify-logs, path: logs/ }

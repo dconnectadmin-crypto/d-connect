@@ -1,0 +1,233 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  RIDER
+  CAPTAIN
+  ADMIN
+}
+
+enum TripType {
+  ONE_WAY
+  ROUND_TRIP
+}
+
+enum BookingStatus {
+  REQUESTED
+  ACCEPTED
+  COMPLETED
+  CANCELLED
+  EXPIRED
+}
+
+enum BookingFlowState {
+  REQUESTED
+  DISPATCHING
+  OFFERED
+  ACCEPTED
+  ARRIVING
+  ARRIVED
+  WAITING
+  IN_PROGRESS
+  RETURNING
+  COMPLETED
+  CANCELLED
+  EXPIRED
+}
+
+enum BookingMode {
+  NOW
+  SCHEDULED
+}
+
+enum CaptainApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum DispatchOfferStatus {
+  OFFERED
+  ACCEPTED
+  DECLINED
+  EXPIRED
+  WITHDRAWN
+}
+
+enum CancellationReason {
+  PLAN_CHANGED_OR_DELAY
+  BOOKED_BY_MISTAKE_OR_WRONG_LOCATION
+  PERSONAL_OR_FAMILY_EMERGENCY
+  HEALTH_OR_MEDICAL_ISSUE
+  UNABLE_TO_REACH_PICKUP_OR_DELAY
+}
+
+model User {
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique
+  passwordHash String
+  role         Role     @default(RIDER)
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+
+  ridden   Booking[]        @relation("RiderBookings")
+  driven   Booking[]        @relation("CaptainBookings")
+  location CaptainLocation?
+  captainProfile CaptainProfile?
+  idempotencyRecords IdempotencyRecord[]
+  penalties PenaltyLedger[]
+}
+
+model Booking {
+  id          String        @id @default(cuid())
+  riderId     String
+  captainId   String?
+  pickup      String
+  pickupArea  String?
+  destination String
+  type        TripType
+  returnAt    DateTime?
+  category    String
+  distanceKm  Float
+  waitHours   Float         @default(0)
+  total       Decimal       @db.Decimal(10, 2)
+  status      BookingStatus @default(REQUESTED)
+  flowState   BookingFlowState @default(REQUESTED)
+  createdAt   DateTime      @default(now())
+  acceptedAt  DateTime?
+  arrivedAt   DateTime?
+  tripStartedAt DateTime?
+  returnStartedAt DateTime?
+  completedAt DateTime?
+  cancelledAt DateTime?
+  expiredAt   DateTime?
+  dispatchExpiresAt DateTime?
+  mode BookingMode @default(NOW)
+  scheduledAt DateTime?
+  expectedDurationMinutes Int @default(60)
+  pickupLat Float?
+  pickupLng Float?
+  pickupAccuracyM Float?
+  pickupOtpHash String?
+  pickupOtpCiphertext String?
+  pickupOtpExpiresAt DateTime?
+  pickupOtpAttempts Int @default(0)
+  pickupOtpLockedUntil DateTime?
+  riderCancelReason CancellationReason?
+  captainCancelReason CancellationReason?
+  dispatchRadiusKm Int @default(0)
+
+  rider   User  @relation("RiderBookings", fields: [riderId], references: [id])
+  captain User? @relation("CaptainBookings", fields: [captainId], references: [id])
+  dispatchOffers DispatchOffer[]
+  auditLogs BookingAuditLog[]
+
+  @@index([status, createdAt])
+  @@index([status, dispatchExpiresAt])
+  @@index([flowState, createdAt])
+  @@index([riderId])
+  @@index([captainId, status])
+  @@index([mode, scheduledAt, status])
+  @@index([status, scheduledAt])
+  // NOTE: migration 202611280000_active_captain_assignment_unique adds a PARTIAL UNIQUE INDEX
+  //   "Booking_one_active_assignment_per_captain_key" ON "Booking"("captainId") WHERE "captainId" IS NOT NULL AND "status" = 'ACCEPTED'.
+  // Prisma's schema language cannot express partial indexes, so it is maintained in raw SQL only. Never drop it when
+  // prisma migrate proposes changes, and apply schema changes with `prisma migrate deploy` (not `db push`).
+}
+
+model CaptainLocation {
+  captainId String   @id
+  lat       Float
+  lng       Float
+  heading   Float?
+  accuracyM Float @default(1000)
+  updatedAt DateTime @updatedAt
+
+  captain User @relation(fields: [captainId], references: [id], onDelete: Cascade)
+}
+
+
+model CaptainProfile {
+  userId         String                @id
+  approvalStatus CaptainApprovalStatus @default(PENDING)
+  serviceAreas   String[]              @default([])
+  online         Boolean               @default(false)
+  penaltyDue     Decimal               @default(0) @db.Decimal(10, 2)
+  penaltyLocked  Boolean               @default(false)
+  approvedAt     DateTime?
+  updatedAt      DateTime              @updatedAt
+  user           User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([approvalStatus, online])
+  @@index([penaltyLocked])
+}
+
+model DispatchOffer {
+  id         String              @id @default(cuid())
+  bookingId  String
+  captainId  String
+  status     DispatchOfferStatus @default(OFFERED)
+  radiusKm   Int
+  offeredAt  DateTime            @default(now())
+  expiresAt  DateTime
+  respondedAt DateTime?
+
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@unique([bookingId, captainId])
+  @@index([bookingId, status, expiresAt])
+  @@index([captainId, status])
+}
+
+model IdempotencyRecord {
+  id        String   @id @default(cuid())
+  userId    String
+  key       String
+  route     String
+  response  Json?
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, route, key])
+  @@index([expiresAt])
+}
+
+model PenaltyLedger {
+  id          String   @id @default(cuid())
+  captainId   String
+  bookingId   String?
+  amount      Decimal  @db.Decimal(10, 2)
+  reason      String
+  settledAt   DateTime?
+  waivedAt    DateTime?
+  waivedById  String?
+  createdAt   DateTime @default(now())
+  captain     User     @relation(fields: [captainId], references: [id], onDelete: Cascade)
+
+  @@index([captainId, settledAt, waivedAt])
+}
+
+
+model BookingAuditLog {
+  id          String           @id @default(cuid())
+  bookingId   String
+  actorId     String?
+  actorRole   String
+  event       String
+  fromState   BookingFlowState?
+  toState     BookingFlowState
+  metadata    Json?
+  createdAt   DateTime         @default(now())
+  booking     Booking          @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@index([bookingId, createdAt])
+  @@index([actorId, createdAt])
+}

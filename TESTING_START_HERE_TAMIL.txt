@@ -1,0 +1,54 @@
+D.CONNECT V5 - TESTING START HERE (01-12-2026)
+============================================
+
+இந்த ZIP என்பது D-CONNECT V5 WEB PROJECT-க்கான TESTING SOURCE.
+இது APK அல்ல. Android-ல் Chrome மூலம் web app-ஐ சோதிக்கலாம்; APK build இதில் இல்லை.
+
+முக்கியம்:
+- Source ZIP integrity சரிபார்க்கப்பட்டது.
+- இந்தச் சூழலில் npm dependencies / PostgreSQL இல்லை.
+- அதனால் இந்த ZIP-ல் புதிய PASS முடிவுகள் உருவாக்கப்படவில்லை.
+- 2026-11-28 report-ல் இருந்த unit test முடிவுகள் பழைய environment-ல் ஓடியவை; அவை இப்போது மீண்டும் இயக்கப்பட்டதாகக் கருதக்கூடாது.
+- Full build, database integration, live GPS, payment provider, real-device checks இன்னும் தனியாகச் செய்யப்பட வேண்டும்.
+
+மொபைலில் எளிய வழி: Replit-ல் தனி copy உருவாக்கி சோதிக்கவும்.
+1. Replit-ல் புதிய project/workspace உருவாக்கவும்.
+2. இந்த ZIP-ஐ upload செய்து extract செய்யவும்.
+3. D-CONNECT-V5 folder-ஐ project root ஆகத் திறக்கவும்.
+4. Node.js 22 அல்லது அதற்கு மேல் தேர்வு செய்யவும்.
+5. PostgreSQL database இணைக்கவும்; DATABASE_URL-ஐ Replit Secrets-ல் சேர்க்கவும்.
+6. .env.example-ஐ பார்த்து தேவையான secrets-ஐ Replit Secrets-ல் அமைக்கவும். உண்மையான secret-களை chat-ல் பகிர வேண்டாம்.
+7. Shell-ல் இயக்கவும்:
+   npm install
+   npx prisma validate
+   npx prisma generate
+   npm run typecheck
+   npm run lint
+   npm run test:unit
+   npm run test:server
+   npm run build
+8. Database migration-ஐ backup மற்றும் schema சரிபார்த்த பிறகே இயக்கவும்:
+   npm run db:deploy
+9. App-ஐ start செய்து Preview URL-ஐ Android Chrome-ல் திறக்கவும்.
+10. Admin / Rider(Booking) / Captain screens மற்றும் duty lifecycle-ஐ தனித்தனியாகச் சோதிக்கவும்.
+
+சோதனை முடிவுகளை இவ்வாறு பதிவு செய்யவும்:
+- PASS: உண்மையில் command/test வெற்றிகரமாக முடிந்தால் மட்டும்.
+- FAIL: test பிழையுடன் முடிந்தால்.
+- BLOCKED: database, secret, dependency, provider அல்லது environment இல்லாததால் ஓடவில்லை என்றால்.
+- NOT RUN: இன்னும் இயக்கப்படாத சோதனை.
+
+பாதுகாப்பு:
+- Production database-ஐ பயன்படுத்த வேண்டாம்; தனி test database மட்டும்.
+- .env, API keys, passwords, Razorpay secret ஆகியவற்றை ZIP-ல் சேர்க்க வேண்டாம்.
+- Razorpay live payment செய்ய வேண்டாம்; Test Mode மட்டுமே, மேலும் தற்போதைய source-ல் payment integration உள்ளது என்று முன்கூட்டியே கருத வேண்டாம்.
+- Migration செய்வதற்கு முன் database backup எடுக்கவும்.
+
+உள்ளமைந்த test scripts:
+- npm run test:unit
+- npm run test:server
+- npm run test:integration (running app + configuration தேவை)
+- npm run test:db (DCONNECT_TEST_DATABASE_URL மற்றும் PostgreSQL தேவை)
+
+Project requirements: Node.js >=22, PostgreSQL, required environment variables.
+Android APK: இந்த ZIP-ல் இல்லை.

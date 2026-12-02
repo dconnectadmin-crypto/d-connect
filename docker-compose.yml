@@ -1,0 +1,12 @@
+# LOCAL DEVELOPMENT ONLY. The password below is a throwaway; never expose this database or reuse the password.
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: dconnect
+      POSTGRES_PASSWORD: dconnect
+      POSTGRES_DB: dconnect
+    ports: ["5432:5432"]
+    volumes: ["dconnect_pgdata:/var/lib/postgresql/data"]
+volumes:
+  dconnect_pgdata:

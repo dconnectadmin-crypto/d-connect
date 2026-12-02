@@ -1,0 +1,15 @@
+D-CONNECT V5 TESTING PACKAGE
+Created: 2026-12-01
+Source snapshot: D-CONNECT-V5-NEXT-PATCH-20261201.zip
+Source ZIP integrity: PASS (archive CRC check)
+Extracted project files: 140
+Unit test files: 17
+Server test files: 1
+Integration test files: 2
+Prisma migration files: 5
+Dependencies installed in preparation environment: NO
+PostgreSQL available in preparation environment: NO
+Fresh test execution in preparation environment: NOT RUN
+Production build: NOT RUN
+APK build: NOT INCLUDED / NOT RUN
+No secrets added.

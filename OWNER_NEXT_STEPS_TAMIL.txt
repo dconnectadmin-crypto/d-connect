@@ -1,0 +1,15 @@
+D-CONNECT V5 — Cloud handoff
+
+இந்த ZIP-ஐ cloud coding/verification environment-க்கு கொடுக்கவும்.
+முதலில் backend lifecycle API transitions + database transaction/race safety audit.
+அதற்குப் பிறகு dependency install, full TypeScript typecheck, lint, Prisma validate/generate,
+disposable PostgreSQL migration + integration tests, Next.js production build.
+Captain mobile UI-யில் dispatch offer, pickup OTP, active trip, completion flow உடையாமல் இருக்க வேண்டும்.
+
+முக்கியம்:
+- இது Driver-only platform; rider Captain/Driver-ஐ book செய்கிறார்.
+- Existing routes, API contracts, data, lifecycle, workflows பாதுகாக்கப்பட வேண்டும்.
+- Production database-ல் migration/test செய்யக்கூடாது.
+- GitHub push/merge/deploy செய்ய owner approval கட்டாயம்.
+- PASS என்று எழுதுவதற்கு உண்மையில் command ஓடி PASS ஆக வேண்டும்.
+- Final corrected ZIP + changed-file list + test/security reports மட்டும் திருப்பிக் கொடுக்கவும்.
